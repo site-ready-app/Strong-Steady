@@ -1,7 +1,7 @@
 /* Strong & Steady — app logic. Runs as an Android app (Capacitor, with the native "Steady" plugin
    for steps, reminders, speech and sharing) and as a plain offline web app (manual activity logging). */
 "use strict";
-window.APP_VERSION="1.6";
+window.APP_VERSION="1.7";
 
 /* ================= utilities ================= */
 const $=s=>document.querySelector(s);
@@ -87,7 +87,8 @@ function streak(){
 }
 function allDays(){const s=new Set();S.sessions.forEach(x=>s.add(x.d));S.walks.forEach(x=>s.add(x.d));Object.keys(S.steps).forEach(k=>s.add(k));return [...s].sort()}
 function totalStars(){return allDays().reduce((a,d)=>a+starCount(d),0)}
-function points(){return totalStars()*10+Object.keys(S.badges).length*25+S.checks.length*20}
+function sessionBonus(x){if(!x||x.r==="gentle"||x.partial)return 0;return Math.max(0,(x.lvl||1)-1)*5+(x.harder?10:0)}
+function points(){return totalStars()*10+Object.keys(S.badges).length*25+S.checks.length*20+S.sessions.reduce((a,x)=>a+sessionBonus(x),0)}
 function rank(){const p=points();let cur=RANKS[0],nxt=null;for(let i=0;i<RANKS.length;i++){if(p>=RANKS[i][0]){cur=RANKS[i];nxt=RANKS[i+1]||null}}return {p,name:cur[1],next:nxt,base:cur[0]}}
 function weekStats(k){
   const ws=weekStart(k||dk());let stars=0,sbDays=0,moveDays=0;
@@ -107,16 +108,18 @@ function todayMiles(){const t=dk(),st=S.journey.start;if(!st||t<st)return 0;
   return Math.max((S.steps[t]||0)/STEPS_PER_MILE,w/WALK_MIN_PER_MILE)+S.sessions.filter(x=>x.d===t&&x.r!=="gentle").length*SESSION_MILES}
 function nextStop(){const m=journeyMiles(),j=J();const s=j.stops.find(x=>x.mi>m+1e-9);return s?{stop:s,left:s.mi-m}:null}
 function level(rid){return S.levels[rid]||1}
-function scaleReps(b,L){return L===1?b:L===2?Math.round(b*1.5):b*2}
+const MAX_LEVEL=5;
+const LEVEL_NAMES=["","Gentle","Steady","Strong","Stronger","Champion"];
+function scaleReps(b,L){return Math.round(b*[1,1,1.5,2,2.5,3][Math.max(1,Math.min(MAX_LEVEL,L))])}
 function scaleHold(p,L){if(!p.holdMax||L===1)return p.hold;return L===2?Math.round((p.hold+p.holdMax)/2):p.holdMax}
 function routineIds(r){
   let ids=r.list.map(id=>S.seated?(id in SEATED?SEATED[id]:id):id).filter(Boolean);
   return [...new Set(ids)];
 }
 function available(r){return !(S.seated&&r.standingOnly)&&!r.hidden}
-function buildPlan(rid){
-  const r=R(rid),L=level(rid),items=[];
-  routineIds(r).forEach(id=>{const e=EX[id],p=e.plan,reps=scaleReps(p.reps,L),hold=scaleHold(p,L),sets=Math.min(p.sets||1,L);
+function buildPlan(rid,lv){
+  const r=R(rid),L=lv||level(rid),items=[];
+  routineIds(r).forEach(id=>{const e=EX[id],p=e.plan,reps=scaleReps(p.reps,L),hold=scaleHold(p,L),sets=Math.min(p.sets||1,Math.min(L,3));
     for(let s=1;s<=sets;s++){
       if(p.type==="each"){p.labels.forEach(lb=>items.push({id,side:lb,reps,hold,pace:p.pace||4,set:s,sets}))}
       else items.push({id,alt:p.type==="alt"?p.labels:null,reps:p.type==="alt"?reps*2:reps,hold,pace:p.pace||4,set:s,sets});
@@ -124,7 +127,7 @@ function buildPlan(rid){
   return items;
 }
 function itemSecs(it){return it.reps*(it.hold?it.hold+5:it.pace)+15}
-function planMinutes(rid){return Math.max(2,Math.round(buildPlan(rid).reduce((a,it)=>a+itemSecs(it),0)/60))}
+function planMinutes(rid,lv){return Math.max(2,Math.round(buildPlan(rid,lv).reduce((a,it)=>a+itemSecs(it),0)/60))}
 function planText(it){
   const e=EX[it.id],u=e.plan.unit||"time";
   if(it.alt){const per=it.reps/2;return per+" "+(per===1?u:u+"s")+" each side"+(it.hold?", holding for "+it.hold+" seconds":"")}
@@ -251,6 +254,9 @@ function newBadges(){
   const weeks=new Set(ds.map(weekStart));weeks.forEach(w=>{const k=weekStats(w);if(k.sbDays>=2)give("nhs");if(k.stars>=14)give("week3")});
   if(Object.values(S.levels).some(l=>l>1))give("level");
   if(Object.values(S.levels).some(l=>l>=3))give("top");
+  if(S.sessions.some(x=>x.harder&&!x.partial))give("push");
+  if(S.sessions.filter(x=>x.harder&&!x.partial).length>=10)give("push10");
+  if(Object.values(S.levels).some(l=>l>=MAX_LEVEL))give("champion");
   if(S.checks.length)give("checkup");
   if(S.checks.some(c=>c.bal>=4))give("steady");
   if(S.checks.some(c=>c.pb))give("pb");
@@ -328,7 +334,7 @@ function todayView(){
   const calNeedsUpdate=isIOS()&&webReminders()&&S.cal&&S.cal.on&&S.cal.time!==calSlot(S.mainTime);
   const remCard=calNeedsUpdate?`<div class="card gold"><b>📅 Your exercise time has changed</b><p class="small muted" style="margin:4px 0 10px">Update your daily Calendar reminder to ${nice(calSlot(S.mainTime))}.</p><button class="btn small" id="rem-go">Update the reminder</button></div>`:
     webReminders()&&S.nudges&&!(S.push&&S.push.on)&&!(S.cal&&S.cal.on)&&!(S.push&&S.push.snooze>Date.now())?`<div class="card"><b>🔔 Would you like reminders on this phone?</b><p class="small muted" style="margin:4px 0 10px">${isIOS()?"A daily nudge at your exercise time, from your iPhone's Calendar.":"A gentle nudge at your exercise time, only on days you haven't exercised yet."}</p><div class="row"><button class="btn small" id="rem-go">${isIOS()?"Set up (1 minute)":"Set up (2 minutes)"}</button><button class="btn ghost small" id="rem-no">Not now</button></div></div>`:"";
-  let h=`<h1>${esc(en.hi)}</h1>${updCard()}<div class="card ${starCount(t)===3?"gold":"hero"}"><p style="margin-top:0"><b>${esc(en.msg)}</b></p>${starsHTML(t)}`;
+  let h=`${installBanner()}<h1>${esc(en.hi)}</h1>${updCard()}<div class="card ${starCount(t)===3?"gold":"hero"}"><p style="margin-top:0"><b>${esc(en.msg)}</b></p>${starsHTML(t)}`;
   if(ill){h+=`<button class="btn" id="better">I'm feeling better</button><button class="btn ghost" id="gentle" style="margin-top:10px">Try a gentle few minutes (optional)</button>`;
     const days=S.illFrom?Math.round((fromKey(t)-fromKey(S.illFrom))/864e5)+1:1;
     if(days>=7)h+=`<div class="note">You've been unwell for ${days} days. If you're not getting better, it's a good idea to speak to your GP or call NHS 111.</div>`;}
@@ -355,7 +361,7 @@ function todayView(){
   const gn=$("#gentle");if(gn)gn.onclick=()=>startRoutine("gentle");
   const ck=$("#chk");if(ck)ck.onclick=()=>checkup();
   const gg=$("#gogames");if(gg)gg.onclick=()=>{TAB="games";renderAll()};
-  const ug=$("#updgo");if(ug)ug.onclick=updInstall;
+  const ug=$("#updgo");if(ug)ug.onclick=updInstall;bindInstallBanner();
   const rg=$("#rem-go");if(rg)rg.onclick=()=>isIOS()?calSetup():reminderSetup();
   const rn=$("#rem-no");if(rn)rn.onclick=()=>{S.push.snooze=Date.now()+7*864e5;save();renderAll()};
   $("#view").querySelectorAll("[data-star]").forEach(b=>b.onclick=()=>{const k=b.dataset.star;
@@ -368,7 +374,7 @@ const ICON={strength:"💪",balance:"⚖️",chair:"🪑",flex:"🙆",mix:"✨",
 function exerciseView(){
   let h=`<h1>Exercise</h1><p class="muted">Each session takes about 5–12 minutes. Do them at your own pace.</p><div class="rlist">`;
   ROUTINES.filter(r=>!r.hidden).forEach(r=>{const ok=available(r);
-    h+=`<button class="rbtn" data-go="${r.id}" ${ok?"":"disabled"}><span class="ic">${ICON[r.id]}</span><span><b>${esc(r.name)}</b><span>${ok?esc(r.blurb)+" About "+planMinutes(r.id)+" min.":"Done standing, so it's switched off in seated-only mode."}</span></span><span class="lv">Level ${level(r.id)}</span></button>`});
+    h+=`<button class="rbtn" data-go="${r.id}" ${ok?"":"disabled"}><span class="ic">${ICON[r.id]}</span><span><b>${esc(r.name)}</b><span>${ok?esc(r.blurb)+" About "+planMinutes(r.id)+" min.":"Done standing, so it's switched off in seated-only mode."}</span></span><span class="lv">Level ${level(r.id)} · ${LEVEL_NAMES[level(r.id)]}</span></button>`});
   h+=`</div><h2 style="margin-top:22px">All the exercises</h2><p class="muted small">Tap one to see how to do it.</p><div class="rlist">`;
   Object.keys(EX).forEach(id=>{const e=EX[id];h+=`<button class="rbtn" data-ex="${id}" style="min-height:64px"><span class="ic" style="font-size:1em;width:auto;color:var(--pri)">${pose(e.pos).replace("<svg","<svg style='width:56px;height:42px'")}</span><span><b>${esc(e.name)}</b><span>${esc(e.why)}</span></span></button>`});
   h+=`</div><p class="muted small" style="margin-top:14px">Exercises from the NHS strength, balance, flexibility and sitting exercise guides. Seated versions marked "adapted" are gentle variations for people who exercise sitting down.</p>`;
@@ -572,16 +578,26 @@ let P=null,wl=null;
 function startRoutine(rid){
   closeLayer();
   const items=buildPlan(rid);if(!items.length){toast("There's nothing in this routine in seated-only mode.");return}
-  P={rid,items,i:0,phase:"intro",rep:0,left:0,paused:false,started:Date.now(),doneItems:0,timer:null};
+  P={rid,items,lvl:level(rid),i:0,phase:"intro",rep:0,left:0,paused:false,started:Date.now(),doneItems:0,timer:null};
   awake(true);show(true);renderPlayer(true);
 }
 function awake(on){native.awake(on);if(!native.ok&&navigator.wakeLock){if(on)navigator.wakeLock.request("screen").then(l=>wl=l).catch(()=>{});else if(wl){wl.release().catch(()=>{});wl=null}}}
+function levelBar(){const usual=level(P.rid),L=P.lvl,harder=L>usual,easier=L<usual;
+  return `<div class="lvbar ${harder?"up":""}"><div><b>Level ${L}: ${LEVEL_NAMES[L]}</b><br><span class="small muted">${harder?"Harder than usual today 💪 Extra points!":easier?"A bit easier today. Well done for doing it.":"Your usual level"}</span></div>
+    <div class="lvbtns">${L<MAX_LEVEL?`<button class="btn small ${harder?"gold":""}" id="harder">💪 ${harder?"Even harder":"Harder today"}</button>`:""}${L>1?`<button class="link" id="easier">${harder?"Back to usual":"Easier today"}</button>`:""}</div></div>`}
+function changeToday(d){
+  const L=Math.max(1,Math.min(MAX_LEVEL,P.lvl+d));if(L===P.lvl)return;
+  P.lvl=L;P.items=buildPlan(P.rid,L);P.i=0;P.phase="intro";
+  if(d>0){blip();say("Harder session. Level "+L+". You can do it!")}else say("Level "+L+".");
+  renderPlayer(true);
+}
 function cueFor(it,rep){return it.alt?it.alt[rep%2]:""}
 function renderPlayer(speak){
   const it=P.items[P.i],e=EX[it.id],n=P.items.length,r=R(P.rid);
   let body="";
   if(P.phase==="intro"){
     body=`<div class="pose">${pose(e.pos)}</div><p class="sub" style="margin:0">${esc(posLabel(e.pos))}</p>
+    ${P.i===0&&P.doneItems===0&&P.rid!=="gentle"?levelBar():""}
     <h1 style="text-align:center;margin-top:8px">${esc(e.name)}</h1>
     ${it.side?`<p class="cue">${esc(it.side[0].toUpperCase()+it.side.slice(1))}</p>`:""}
     ${it.sets>1?`<p class="sub">Set ${it.set} of ${it.sets}</p>`:""}
@@ -605,6 +621,7 @@ function renderPlayer(speak){
     <button class="btn stop small" id="unw" style="width:auto">🤒 I feel unwell</button></div>${body}
     <button class="link" id="endq" style="display:block;margin:16px auto 0">End this session</button></div>`;
   $("#unw").onclick=unwellStop;$("#endq").onclick=endEarly;
+  const hb=$("#harder");if(hb)hb.onclick=()=>changeToday(+1);const eb=$("#easier");if(eb)eb.onclick=()=>changeToday(-1);
   if(P.phase==="intro"){
     $("#go").onclick=()=>{blip();runItem()};$("#skip").onclick=()=>advance(false);const b=$("#back");b.onclick=()=>{if(P.i){P.i--;P.phase="intro";renderPlayer(true)}};
     if(speak)say(e.name+(it.side?", "+it.side:"")+". "+e.steps.join(" ")+" Do it "+planText(it)+". Tap Start when you're ready.");
@@ -644,25 +661,30 @@ function endEarly(){P.paused=true;hush();confirmBox("End this session?",P.doneIt
 function sessionDone(early){
   clearTimeout(P.timer);hush();awake(false);
   const half=P.doneItems>=Math.ceil(P.items.length/2),counts=!early||half,rid=P.rid,dur=Math.round((Date.now()-P.started)/60000);
-  const startedAt=P.started;P=null;
+  const startedAt=P.started,lvl=P.lvl||level(rid),harder=lvl>level(rid);P=null;
   if(!counts){show(false);renderAll();return}
   const t=dk();
-  const rec={d:t,t:startedAt,r:rid,dur,lvl:level(rid),partial:early||undefined};
+  const rec={d:t,t:startedAt,r:rid,dur,lvl,harder:harder||undefined,partial:early||undefined};
   if(S.comebackPending){rec.comeback=true;S.comebackPending=false}
   S.sessions.push(rec);save();
-  $("#full").innerHTML=`<div class="card hero" style="text-align:center;margin-top:20px"><div style="font-size:4em">🎉</div><h1>${early?"Good effort!":"Session complete!"}</h1><p>${esc(R(rid).name)} done${dur?" in "+dur+" minute"+(dur>1?"s":""):""}. That's another half-mile on your journey.</p>
+  $("#full").innerHTML=`<div class="card hero" style="text-align:center;margin-top:20px"><div style="font-size:4em">🎉</div><h1>${early?"Good effort!":"Session complete!"}</h1><p>${esc(R(rid).name)} at <b>Level ${lvl}</b> done${dur?" in "+dur+" minute"+(dur>1?"s":""):""}. That's another half-mile on your journey.</p>
+  ${harder&&!early?`<div class="treat">💪 You pushed yourself today! +${sessionBonus(rec)} bonus points</div>`:sessionBonus(rec)?`<p class="small muted">+${sessionBonus(rec)} bonus points for Level ${lvl}</p>`:""}
   ${rid!=="gentle"&&!early?`<h2>How did that feel?</h2><div class="stack"><button class="btn soft" data-f="easy">😊 Too easy</button><button class="btn soft" data-f="ok">👍 About right</button><button class="btn soft" data-f="hard">😓 Too hard</button></div>`:`<button class="btn" data-f="ok">Carry on</button>`}</div>`;
-  say(early?"Good effort. That still counts.":"Session complete. Well done! How did that feel?");confetti();fanfare();
+  say(early?"Good effort. That still counts.":harder?"Brilliant. You pushed yourself today. How did that feel?":"Session complete. Well done! How did that feel?");confetti();fanfare();
   document.querySelectorAll("[data-f]").forEach(b=>b.onclick=()=>afterFeel(rid,b.dataset.f,rec));
 }
 function afterFeel(rid,f,rec){
   rec.feel=f;const fl=S.feel[rid]=(S.feel[rid]||[]);fl.push(f);if(fl.length>5)fl.shift();save();
   show(false);TAB="today";renderAll();evaluate();
-  const L=level(rid),last2=fl.slice(-2);
+  const L=level(rid),last2=fl.slice(-2),push=pushSuggestion(rid);
   const later=()=>{if(!showing)return levelOrTime();setTimeout(later,600)};
   function levelOrTime(){
-    if(f==="easy"&&L<3&&last2.length===2&&last2.every(x=>x==="easy")){
-      confirmBox("Ready to move up?","You've found "+R(rid).name+" easy twice in a row. Level "+(L+1)+" adds a few more repetitions.","Yes, level "+(L+1)+" please","Not yet",()=>{S.levels[rid]=L+1;S.feel[rid]=[];save();evaluate();renderAll()},timeAsk);
+    if(push&&f!=="hard"){
+      confirmBox("Ready for a new level? 💪","You've chosen the harder version of "+R(rid).name+" "+push.n+" times in the last 2 weeks. Shall I make Level "+push.to+" ("+LEVEL_NAMES[push.to]+") your usual? Each session at a higher level earns more points.","Yes, Level "+push.to+" please","Not yet",
+        ()=>{S.levels[rid]=push.to;S.feel[rid]=[];S.pushAsk=S.pushAsk||{};delete S.pushAsk[rid];save();evaluate();renderAll();celebrate([{emoji:"📈",title:"Level "+push.to+": "+LEVEL_NAMES[push.to]+"!",text:"Your new usual level for "+R(rid).name+". You're getting stronger.",big:true}])},
+        ()=>{S.pushAsk=S.pushAsk||{};S.pushAsk[rid]=Date.now()+14*864e5;save();timeAsk()});
+    }else if(f==="easy"&&L<MAX_LEVEL&&last2.length===2&&last2.every(x=>x==="easy")){
+      confirmBox("Ready to move up?","You've found "+R(rid).name+" easy twice in a row. Level "+(L+1)+" ("+LEVEL_NAMES[L+1]+") adds a few more repetitions, and earns more points.","Yes, level "+(L+1)+" please","Not yet",()=>{S.levels[rid]=L+1;S.feel[rid]=[];save();evaluate();renderAll()},timeAsk);
     }else if(f==="hard"&&L>1){
       confirmBox("Make it a bit easier?","Shall I take "+R(rid).name+" back to level "+(L-1)+"? There's no rush; build up slowly.","Yes, make it easier","Keep it as it is",()=>{S.levels[rid]=L-1;S.feel[rid]=[];save();renderAll()},timeAsk);
     }else if(f==="hard"&&L===1&&!S.seated&&rid!=="chair"){
@@ -670,6 +692,15 @@ function afterFeel(rid,f,rec){
     }else timeAsk();
   }
   setTimeout(later,400);
+}
+/* 3 or more harder sessions of a routine in the last 14 days -> suggest making that level the usual one */
+function pushSuggestion(rid){
+  const L=level(rid);if(L>=MAX_LEVEL)return null;
+  if(S.pushAsk&&S.pushAsk[rid]&&Date.now()<S.pushAsk[rid])return null;
+  const since=addDays(dk(),-13),h=S.sessions.filter(x=>x.r===rid&&x.harder&&!x.partial&&x.d>=since&&x.lvl>L);
+  if(h.length<3)return null;
+  const to=Math.min(MAX_LEVEL,Math.min(...h.slice(-3).map(x=>x.lvl)));
+  return to>L?{n:h.length,to}:null;
 }
 /* suggest a new exercise time: 5 of the last 7 sessions started 60+ min away from the set time, within an hour of each other */
 function timeAsk(){
@@ -740,7 +771,7 @@ function setupView(step){
   const head=`<p class="muted small">Getting started · ${step+1} of ${total}</p>`;
   const timeOpts=(sel,from,to,stepm)=>{let o="";for(let m=from;m<=to;m+=stepm){const v=hhmm(m);o+=`<option value="${v}" ${v===sel?"selected":""}>${nice(v)}</option>`}return o};
   const nav=(ok)=>`<div class="stack" style="margin-top:16px"><button class="btn" id="nx">${ok||"Next"}</button>${step?`<button class="btn ghost" id="bk">Back</button>`:""}</div>`;
-  if(step===0){sv.innerHTML=`<div class="card hero">${head}<div style="font-size:3em">🌿</div><h1>Welcome to Strong &amp; Steady</h1><p>Short, guided exercises to keep you strong and steady on your feet, with stars, streaks and treats along the way.</p><h2>Before you start</h2>${SAFETY}${nav("I understand. Let's start")}</div>`}
+  if(step===0){sv.innerHTML=`${installBanner()}<div class="card hero">${head}<div style="font-size:3em">🌿</div><h1>Welcome to Strong &amp; Steady</h1><p>Short, guided exercises to keep you strong and steady on your feet, with stars, streaks and treats along the way.</p><h2>Before you start</h2>${SAFETY}${nav("I understand. Let's start")}</div>`}
   if(step===1){sv.innerHTML=`<div class="card">${head}<h1>What should we call you?</h1><input type="text" id="su-name" value="${esc(S.name)}" maxlength="30" placeholder="Your first name" autocomplete="given-name">${nav()}</div>`}
   if(step===2){sv.innerHTML=`<div class="card">${head}<h1>How do you like to exercise?</h1><div class="opts"><button class="opt" data-v="0" aria-pressed="${!S.seated}"><span><b>Standing, with a chair or wall to hold</b><br><span class="small muted">Includes balance exercises. You can sit down any time.</span></span></button><button class="opt" data-v="1" aria-pressed="${S.seated}"><span><b>Sitting down only</b><br><span class="small muted">Everything done from a chair. You can change this later.</span></span></button></div>${nav()}</div>`;
     sv.querySelectorAll("[data-v]").forEach(b=>b.onclick=()=>{S.seated=b.dataset.v==="1";setupView(2)})}
@@ -766,6 +797,7 @@ function setupView(step){
       <select id="su-goal">${[1500,2000,2500,3000,4000,5000,6000,8000].map(n=>`<option ${n===S.stepGoal?"selected":""} value="${n}">${fmt(n)} steps</option>`).join("")}</select>
       <p class="small muted">Not sure? 3,000 is a good start. You can change it any time.</p>${nav("Finish setting up")}</div>`;
     const pm=$("#perm");if(pm)pm.onclick=async()=>{const a=await native.requestSteps(),b=await native.requestNotify();$("#permst").textContent=(a?"✓ Step counting is on. ":"Step counting wasn't allowed. You can log walks instead. ")+(b?"✓ Reminders are on.":"Reminders weren't allowed.");if(a)S.stepsSource="phone"}}
+  bindInstallBanner();
   const nx=$("#nx"),bk=$("#bk");if(bk)bk.onclick=()=>setupView(step-1);
   nx.onclick=()=>{
     if(step===1)S.name=$("#su-name").value.trim();
@@ -904,7 +936,7 @@ function updatedNotice(){
     celebrate([{emoji:"✨",title:"The app has been updated",text:"You're now on version "+APP_VERSION+". "+(WHATS_NEW[APP_VERSION]||"Everything you've done so far is safe."),ok:"Lovely"}])}
   else if(!last){S.lastVersion=APP_VERSION;save()}
 }
-const WHATS_NEW={"1.6":"You can now choose the voice that reads out the exercises. Have a listen in Settings (⚙️).","1.5.3":"Setting up the daily Calendar reminder on iPhone is now simpler, with a picture showing exactly what to tap.","1.5.2":"The daily Calendar reminder now opens safely, and the app can restart itself if anything goes wrong.","1.5":"On iPhone, you can now add a daily reminder to your Calendar with one tap.","1.4":"Behind the scenes: the app now also works on iPhones, with reminders through the free ntfy app.","1.3":"The app now keeps itself up to date. New versions arrive by themselves, usually within the hour."};
+const WHATS_NEW={"1.7":"Feeling strong? Tap 💪 Harder today at the start of a session for extra points. There are now 5 levels to work up to.","1.6":"You can now choose the voice that reads out the exercises. Have a listen in Settings (⚙️).","1.5.3":"Setting up the daily Calendar reminder on iPhone is now simpler, with a picture showing exactly what to tap.","1.5.2":"The daily Calendar reminder now opens safely, and the app can restart itself if anything goes wrong.","1.5":"On iPhone, you can now add a daily reminder to your Calendar with one tap.","1.4":"Behind the scenes: the app now also works on iPhones, with reminders through the free ntfy app.","1.3":"The app now keeps itself up to date. New versions arrive by themselves, usually within the hour."};
 
 /* ================= steps refresh ================= */
 async function refreshSteps(quiet){
@@ -933,6 +965,23 @@ if(hosted){
   if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
   try{if(sessionStorage.getItem("steady.updated")){sessionStorage.removeItem("steady.updated");setTimeout(()=>toast("Updated to version "+APP_VERSION),300)}}catch(e){}
 }
+
+/* ================= iPhone: guide people to add the app to the Home Screen ================= */
+function iosInfo(){const ua=navigator.userAgent;const ios=isIOS();if(!ios)return null;
+  const standalone=window.navigator.standalone===true||matchMedia("(display-mode: standalone)").matches;
+  const other=/CriOS|FxiOS|EdgiOS|OPiOS|GSA\/|FBAN|FBAV|Instagram|WhatsApp|Line\/|LinkedInApp|Snapchat|Twitter|MicroMessenger/.test(ua);
+  return {standalone,inSafari:!other,app:/WhatsApp/.test(ua)?"WhatsApp":/FBAN|FBAV/.test(ua)?"Facebook":/Instagram/.test(ua)?"Instagram":/GSA\//.test(ua)?"the Google app":/CriOS/.test(ua)?"Chrome":/FxiOS/.test(ua)?"Firefox":/EdgiOS/.test(ua)?"Edge":"another app"}}
+function installBanner(){const i=iosInfo();if(!i||i.standalone||!webReminders())return "";
+  const link=location.href.split("#")[0].split("?")[0];
+  if(!i.inSafari)return `<div class="card warnbox" role="alert"><h2 style="margin-top:0">⚠️ Please open this in Safari</h2>
+    <p>You're viewing Strong &amp; Steady inside ${esc(i.app)}. To keep your progress and use it like an app, it needs to be opened in <b>Safari</b> and added to your Home Screen.</p>
+    <ol class="steps-list"><li>Tap <b>Copy the link</b> below.</li><li>Open the <b>Safari</b> app (the blue compass).</li><li>Tap the address bar, paste, and go.</li></ol>
+    <button class="btn" id="ib-copy">📋 Copy the link</button><p class="small muted" style="word-break:break-all;margin-top:8px">${esc(link)}</p></div>`;
+  return `<div class="card warnbox" role="alert"><h2 style="margin-top:0">📲 First, add Steady to your Home Screen</h2>
+    <p>Then it opens like an app and <b>keeps your progress safe</b>. It takes 20 seconds:</p>
+    <ol class="steps-list"><li>Tap the <b>three dots ( ••• )</b> at the bottom of the screen, next to the address bar.</li><li>Tap <b>Share</b>.</li><li>Scroll down and tap <b>Add to Home Screen</b>.</li><li>Leave <b>Open as Web App</b> switched on, then tap <b>Add</b>.</li><li>Close Safari and open <b>Steady</b> from your Home Screen.</li></ol>
+    <p class="small muted">On older iPhones, tap the <b>Share</b> button (square with an arrow) at the bottom instead of the three dots.</p></div>`}
+function bindInstallBanner(){const c=$("#ib-copy");if(c)c.onclick=()=>{const l=location.href.split("#")[0].split("?")[0];navigator.clipboard&&navigator.clipboard.writeText(l).then(()=>toast("Link copied. Now open Safari and paste it."),()=>toast("Press and hold the link to copy it."))}}
 
 /* ================= fail-safe ================= */
 /* 1. Links: anything that isn't part of the app opens in a separate browser sheet (with "Done"), never in the app's
