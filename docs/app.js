@@ -1,7 +1,7 @@
 /* Strong & Steady — app logic. Runs as an Android app (Capacitor, with the native "Steady" plugin
    for steps, reminders, speech and sharing) and as a plain offline web app (manual activity logging). */
 "use strict";
-window.APP_VERSION="1.7";
+window.APP_VERSION="1.7.1";
 
 /* ================= utilities ================= */
 const $=s=>document.querySelector(s);
@@ -936,7 +936,7 @@ function updatedNotice(){
     celebrate([{emoji:"✨",title:"The app has been updated",text:"You're now on version "+APP_VERSION+". "+(WHATS_NEW[APP_VERSION]||"Everything you've done so far is safe."),ok:"Lovely"}])}
   else if(!last){S.lastVersion=APP_VERSION;save()}
 }
-const WHATS_NEW={"1.7":"Feeling strong? Tap 💪 Harder today at the start of a session for extra points. There are now 5 levels to work up to.","1.6":"You can now choose the voice that reads out the exercises. Have a listen in Settings (⚙️).","1.5.3":"Setting up the daily Calendar reminder on iPhone is now simpler, with a picture showing exactly what to tap.","1.5.2":"The daily Calendar reminder now opens safely, and the app can restart itself if anything goes wrong.","1.5":"On iPhone, you can now add a daily reminder to your Calendar with one tap.","1.4":"Behind the scenes: the app now also works on iPhones, with reminders through the free ntfy app.","1.3":"The app now keeps itself up to date. New versions arrive by themselves, usually within the hour."};
+const WHATS_NEW={"1.7.1":"Solitaire cards are now bigger and look like a real pack, with the number and suit in the top corner. The game fits your screen.","1.7":"Feeling strong? Tap 💪 Harder today at the start of a session for extra points. There are now 5 levels to work up to.","1.6":"You can now choose the voice that reads out the exercises. Have a listen in Settings (⚙️).","1.5.3":"Setting up the daily Calendar reminder on iPhone is now simpler, with a picture showing exactly what to tap.","1.5.2":"The daily Calendar reminder now opens safely, and the app can restart itself if anything goes wrong.","1.5":"On iPhone, you can now add a daily reminder to your Calendar with one tap.","1.4":"Behind the scenes: the app now also works on iPhones, with reminders through the free ntfy app.","1.3":"The app now keeps itself up to date. New versions arrive by themselves, usually within the hour."};
 
 /* ================= steps refresh ================= */
 async function refreshSteps(quiet){

@@ -137,13 +137,22 @@ function solGame(g){
     if(d.waste.length){const c=d.waste[d.waste.length-1];if(fitFound(c)>=0||fitTab(c,-1)>=0){hintAt="w";return draw()}}
     for(let i=0;i<7;i++){const t=d.tab[i],j=t.findIndex(c=>c.up);if(j<0)continue;if(fitTab(t[j],i)>=0&&!(j===0&&t[j].r===13)){hintAt="t"+i+"-"+j;return draw()}}
     hintAt="s";draw();toast(d.stock.length?"Try turning over a new card.":"Tap the empty space to turn the pile over again.")}
-  const card=(c,id,extra)=>c.up?`<button class="pcard ${red(c)?"red":""} ${hintAt===id?"hint":""}" data-id="${id}" style="${extra||""}"><span>${RANKN[c.r]}${SUIT[c.s]}</span><b>${SUIT[c.s]}</b></button>`:`<button class="pcard back ${hintAt===id?"hint":""}" data-id="${id}" style="${extra||""}"></button>`;
-  function draw(){const d=D();
+  const card=(c,id,extra)=>c.up?`<button class="pcard ${red(c)?"red":""} ${hintAt===id?"hint":""}" data-id="${id}" style="${extra||""}" aria-label="${RANKN[c.r]} of ${["spades","hearts","diamonds","clubs"][c.s]}"><span class="pi">${RANKN[c.r]}<i>${SUIT[c.s]}</i></span><b class="pm">${c.r>10?["J","Q","K"][c.r-11]:SUIT[c.s]}</b><span class="pi pb">${RANKN[c.r]}<i>${SUIT[c.s]}</i></span></button>`:`<button class="pcard back ${hintAt===id?"hint":""}" data-id="${id}" style="${extra||""}"></button>`;
+  function size(){const b=$("#solb");if(!b)return null;const gap=3,W=b.clientWidth||Math.min(innerWidth,720)-32;
+    const cw=Math.max(40,Math.min(96,Math.floor((W-6*gap)/7))),ch=Math.round(cw*1.4);
+    b.style.setProperty("--cw",cw+"px");b.style.setProperty("--ch",ch+"px");
+    const top=b.getBoundingClientRect().top+scrollY;const avail=Math.max(ch*3,innerHeight-(top-scrollY)-ch-10-130);
+    return {cw,ch,avail}}
+  function draw(){const d=D();const z=size()||{ch:56,avail:500};
+    const upMin=Math.round(z.ch*0.30),upMax=Math.round(z.ch*0.42),down=Math.round(z.ch*0.13);
+    const colH=t=>t.reduce((a,c,j)=>a+(j<t.length-1?(c.up?upMax:down):0),0)+z.ch;
+    const tallest=Math.max(...d.tab.map(colH));
+    const up=tallest>z.avail?Math.max(upMin,Math.floor(upMax-(tallest-z.avail)/Math.max(1,Math.max(...d.tab.map(t=>t.filter(c=>c.up).length))))):upMax;
     let top=`<div class="ptop7"><div class="pslot" data-id="s">${d.stock.length?card({up:false},"s"):`<button class="pcard empty ${hintAt==="s"?"hint":""}" data-id="s">↻</button>`}</div>
       <div class="pslot">${d.waste.length?card(d.waste[d.waste.length-1],"w"):`<div class="pcard empty"></div>`}</div><div></div>
       ${d.found.map((f,i)=>`<div class="pslot">${f.length?card(f[f.length-1],"f"+i):`<div class="pcard empty">${["♠","♥","♦","♣"][i]}</div>`}</div>`).join("")}</div>`;
     let tab=`<div class="ptab">`;d.tab.forEach((t,i)=>{let y=0;tab+=`<div class="pcol">`;if(!t.length)tab+=`<div class="pcard empty">K</div>`;
-      t.forEach((c,j)=>{tab+=card(c,"t"+i+"-"+j,`top:${y}px`);y+=c.up?34:12});tab+=`<div style="height:${y+80}px"></div></div>`});tab+=`</div>`;
+      t.forEach((c,j)=>{tab+=card(c,"t"+i+"-"+j,`top:${y}px`).replace('class="pcard ',j<t.length-1?'class="pcard under ':'class="pcard ');y+=c.up?up:down});tab+=`<div style="height:${y+z.ch-(t.length?(t[t.length-1].up?up:down):0)+8}px"></div></div>`});tab+=`</div>`;
     const ui=$("#solb");ui.innerHTML=top+tab;
     $("#solinfo").textContent="Moves: "+d.moves+" · Games won: "+st.won;
     const fb=$("#solfin");fb.hidden=!canFinish();
@@ -157,6 +166,7 @@ function solGame(g){
   $("#solh").onclick=hint;
   $("#soln").onclick=()=>confirmBox("Start a new game?","This game will be lost.","Yes, deal again","No, keep playing",()=>{st.cur=solDeal();save();solGame(g)});
   $("#solfin").onclick=finish;
+  let rz;window.onresize=()=>{clearTimeout(rz);rz=setTimeout(()=>{if(G&&G.id==="sol"&&$("#solb"))draw()},150)};
   draw();
 }
 
