@@ -4,6 +4,8 @@
 "use strict";
 window.GAMES=[
   {id:"flow",icon:"🔵",name:"Connect the dots",desc:"Join each pair of matching dots with a line. Fill every square, and don't let the lines cross.",rank:"Starter"},
+  {id:"pairs",icon:"🎴",name:"Pairs",desc:"Turn over two cards at a time and find the matching pictures. Good for the memory!",rank:"Starter"},
+  {id:"wsearch",icon:"🔎",name:"Word search",desc:"Find the hidden words. Tap the first letter, then the last letter.",rank:"Stepper"},
   {id:"sol",icon:"🃏",name:"Solitaire",desc:"Classic patience. Tap a card and it moves to the best place.",rank:"Walker"},
   {id:"word",icon:"🔤",name:"Word of the day",desc:"Guess the five-letter word in six tries. A new word every day, and practice words any time.",rank:"Rambler"},
   {id:"sudoku",icon:"🔢",name:"Sudoku",desc:"Fill the grid so every row, column and box has the numbers 1 to 9.",rank:"Hiker"},
@@ -38,7 +40,7 @@ function gamesView(){
   $("#view").querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>startRoutine(b.dataset.go));
   $("#view").querySelectorAll("[data-game]").forEach(b=>b.onclick=()=>openGame(b.dataset.game));
 }
-function openGame(id){const g=GAMES.find(x=>x.id===id);if(!g||!gameOpen(g)||!gamesToday())return;G=g;show(true);({flow:flowGame,sol:solGame,word:wordGame,sudoku:sudokuGame,jig:jigGame})[id](g)}
+function openGame(id){const g=GAMES.find(x=>x.id===id);if(!g||!gameOpen(g)||!gamesToday())return;G=g;show(true);({flow:flowGame,pairs:pairsGame,wsearch:wsGame,sol:solGame,word:wordGame,sudoku:sudokuGame,jig:jigGame})[id](g)}
 
 /* ================= Connect the dots ================= */
 const FLOW_COL=["#d62828","#1d4ed8","#2b9348","#e9b200","#f77f00","#7b2cbf","#00a6a6","#e0559a","#8d5524"];
@@ -167,6 +169,108 @@ function solGame(g){
   $("#soln").onclick=()=>confirmBox("Start a new game?","This game will be lost.","Yes, deal again","No, keep playing",()=>{st.cur=solDeal();save();solGame(g)});
   $("#solfin").onclick=finish;
   let rz;window.onresize=()=>{clearTimeout(rz);rz=setTimeout(()=>{if(G&&G.id==="sol"&&$("#solb"))draw()},150)};
+  draw();
+}
+
+/* ================= Pairs (memory match) ================= */
+const PAIR_SETS=[
+  ["Garden","🌹🌻🌷🌼🍀🌳🐝🦋🐞🐌🍄🌵"],
+  ["Animals","🐶🐱🐰🐮🐷🐑🐴🦊🐻🦔🐸🦉"],
+  ["Food","🍎🍐🍊🍋🍌🍇🍓🍒🥕🧀🍰☕"],
+  ["Seaside","🐚🦀🐟🐬🐳⛵🐠⚓🦞🐙🌊🌞"],
+  ["Out and about","🚂🚌🚲⛪🏰🗻🌈⛅🎈🎁📮⏰"]];
+const PAIR_SIZES=[[6,4,"Easy"],[8,4,"Medium"],[10,5,"Harder"],[12,6,"Hardest"]];
+function pairsDeal(size,set){const[n]=PAIR_SIZES[size],pics=[...PAIR_SETS[set][1]].filter(c=>!/[\ufe0f\u200d]/.test(c));
+  const icons=shuffle(pics.slice()).slice(0,n);return {size,set,cards:shuffle([...icons,...icons].map(p=>({p,f:false}))),open:[],turns:0}}
+function pairsGame(g){
+  const st=gstate("pairs");st.won=st.won||0;st.size=st.size??0;st.set=st.set??0;if(!st.cur)st.cur=pairsDeal(st.size,st.set);
+  const Q=st.cur,cols=PAIR_SIZES[Q.size][1];let busy=null;
+  gameShell(g,`<p class="muted small" id="prinfo" style="margin:6px 0"></p><div id="prgrid" class="prgrid" style="grid-template-columns:repeat(${cols},1fr)"></div>`,
+    `<div class="row">${PAIR_SIZES.map((z,i)=>`<button class="btn small ${i===Q.size?"":"soft"}" data-ps="${i}">${z[2]}</button>`).join("")}</div>
+     <div class="row" style="margin-top:10px"><button class="btn soft" id="prnew">New game</button></div>`);
+  function fit(){const gr=$("#prgrid");if(!gr)return;const rows=Math.ceil(Q.cards.length/cols),gap=8;
+    const W=Math.min(gr.parentElement.clientWidth,560),H=Math.max(240,innerHeight-gr.getBoundingClientRect().top-150);
+    const cw=Math.min((W-gap*(cols-1))/cols,((H-gap*(rows-1))/rows)*0.75);
+    gr.style.maxWidth=Math.floor(cw*cols+gap*(cols-1))+"px";gr.style.setProperty("--pf",Math.floor(cw*0.62)+"px")}
+  function draw(){fit();$("#prgrid").innerHTML=Q.cards.map((c,i)=>{const up=c.f||Q.open.includes(i);
+      return `<button class="prc ${up?"up":""} ${c.f?"done":""}" data-i="${i}" aria-label="${up?"Card showing "+c.p:"Card face down"}">${up?`<span>${c.p}</span>`:""}</button>`}).join("");
+    const left=Q.cards.filter(c=>!c.f).length/2;
+    $("#prinfo").textContent=PAIR_SETS[Q.set][0]+" · Turns: "+Q.turns+" · Pairs left: "+left+" · Games won: "+st.won}
+  function shutOpen(){if(busy){clearTimeout(busy);busy=null}Q.open=[];draw()}
+  $("#prgrid").onclick=e=>{const b=e.target.closest("[data-i]");if(!b)return;const i=+b.dataset.i,c=Q.cards[i];
+    if(c.f||Q.open.includes(i))return;
+    if(Q.open.length===2)shutOpen();
+    Q.open.push(i);blip();
+    if(Q.open.length===2){Q.turns++;const[a,b2]=Q.open;
+      if(Q.cards[a].p===Q.cards[b2].p){Q.cards[a].f=Q.cards[b2].f=true;Q.open=[];save();draw();
+        if(Q.cards.every(x=>x.f)){st.won++;const t=Q.turns,n=Q.cards.length/2;st.set=(st.set+1)%PAIR_SETS.length;st.cur=null;save();
+          gameWin("All pairs found!","You found "+n+" pairs in "+t+" turns. Games won: "+st.won+".","Play again");
+          const go=()=>{if(showing){setTimeout(go,300);return}if(G&&G.id==="pairs")pairsGame(g)};setTimeout(go,400)}
+        return}
+      save();draw();busy=setTimeout(()=>{busy=null;if(Q.open.length===2){Q.open=[];draw()}},1600);return}
+    save();draw()};
+  document.querySelectorAll("[data-ps]").forEach(b=>b.onclick=()=>{st.size=+b.dataset.ps;st.cur=pairsDeal(st.size,st.set);save();pairsGame(g)});
+  let rz;window.onresize=()=>{clearTimeout(rz);rz=setTimeout(()=>{if(G&&G.id==="pairs"&&$("#prgrid"))draw()},150)};
+  $("#prnew").onclick=()=>{st.set=(st.set+1)%PAIR_SETS.length;st.cur=pairsDeal(st.size,st.set);save();pairsGame(g)};
+  draw();
+}
+
+/* ================= Word search ================= */
+const WS_THEMES=[
+  ["Hadrian's Wall","WALL ROMAN FORT TURRET LEGION STONE GATE SOLDIER CASTLE EMPEROR MILE NORTH"],
+  ["In the garden","ROSE TULIP SPADE HEDGE LAWN BENCH POND SHED DAISY SEEDS COMPOST IVY"],
+  ["At the seaside","BEACH WAVES SHELL CRAB PIER SAND YACHT GULL TIDE ROCKS DUNES HARBOUR"],
+  ["Tea time","SCONE JAM CREAM TEAPOT CAKE SUGAR MILK SPOON CUP SAUCER BISCUIT TOAST"],
+  ["British birds","ROBIN WREN OWL THRUSH CROW SWAN HERON FINCH SPARROW MAGPIE DUCK EAGLE"],
+  ["Trees","OAK ASH BIRCH ELM WILLOW PINE MAPLE HOLLY BEECH YEW CEDAR LARCH"],
+  ["The weather","RAIN SUNNY CLOUD SNOW FROST WIND STORM FOG BREEZE THUNDER SLEET MIST"],
+  ["In the kitchen","KETTLE OVEN PAN FORK KNIFE PLATE BOWL TOASTER APRON LADLE JUG SIEVE"],
+  ["Out for a walk","PATH STILE HILL VALLEY FIELD RIVER BRIDGE BOOTS MAP LANE WOODS GATE"],
+  ["Music","PIANO DRUM VIOLIN FLUTE HARP SONG CHOIR BAND TUNE GUITAR ORGAN BRASS"]];
+const WS_SIZES=[[8,6,"Easy",[[0,1],[1,0]]],[9,8,"Medium",[[0,1],[1,0],[1,1]]],[10,10,"Harder",[[0,1],[1,0],[1,1],[-1,1],[0,-1],[-1,0]]]];
+function wsMake(size,theme){const[n,count,,dirs]=WS_SIZES[size];
+  for(let attempt=0;attempt<60;attempt++){
+    const grid=Array(n*n).fill(""),placed=[];
+    const words=shuffle(WS_THEMES[theme][1].split(" ").filter(w=>w.length<=n)).slice(0,count+4);
+    for(const w of words){if(placed.length>=count)break;
+      for(let t=0;t<120;t++){const[dr,dc]=dirs[Math.random()*dirs.length|0];
+        const r0=Math.random()*n|0,c0=Math.random()*n|0,r1=r0+dr*(w.length-1),c1=c0+dc*(w.length-1);
+        if(r1<0||r1>=n||c1<0||c1>=n)continue;
+        let ok=true;for(let k=0;k<w.length;k++){const v=grid[(r0+dr*k)*n+c0+dc*k];if(v&&v!==w[k]){ok=false;break}}
+        if(!ok)continue;for(let k=0;k<w.length;k++)grid[(r0+dr*k)*n+c0+dc*k]=w[k];
+        placed.push({w,a:r0*n+c0,b:r1*n+c1,f:false});break}}
+    if(placed.length<count)continue;
+    const AZ="ABCDEFGHIJKLMNOPRSTUWY";for(let i=0;i<n*n;i++)if(!grid[i])grid[i]=AZ[Math.random()*AZ.length|0];
+    return {size,theme,n,grid,words:placed.sort((x,y)=>x.w<y.w?-1:1),sel:-1}}
+  return null}
+function wsCells(n,a,b){const r0=a/n|0,c0=a%n,r1=b/n|0,c1=b%n,dr=Math.sign(r1-r0),dc=Math.sign(c1-c0),len=Math.max(Math.abs(r1-r0),Math.abs(c1-c0));
+  if(!(r0===r1||c0===c1||Math.abs(r1-r0)===Math.abs(c1-c0)))return null;const out=[];for(let k=0;k<=len;k++)out.push((r0+dr*k)*n+c0+dc*k);return out}
+function wsGame(g){
+  const st=gstate("wsearch");st.won=st.won||0;st.size=st.size??0;st.theme=st.theme??0;if(!st.cur)st.cur=wsMake(st.size,st.theme);
+  const Q=st.cur,n=Q.n;let hint=-1;
+  gameShell(g,`<p class="muted small" style="margin:6px 0"><b>${esc(WS_THEMES[Q.theme][0])}</b> · Tap the first letter of a word, then its last letter.</p>
+    <div id="wsgrid" class="wsgrid" style="grid-template-columns:repeat(${n},1fr)"></div><div id="wslist" class="wslist"></div>`,
+    `<div class="row">${WS_SIZES.map((z,i)=>`<button class="btn small ${i===Q.size?"":"soft"}" data-wz="${i}">${z[2]}</button>`).join("")}</div>
+     <div class="row" style="margin-top:10px"><button class="btn soft" id="wshint">Hint</button><button class="btn soft" id="wsnew">New puzzle</button></div>`);
+  const found=new Set();
+  function draw(){found.clear();const fi={};Q.words.forEach((w,wi)=>{if(w.f)wsCells(n,w.a,w.b).forEach(c=>{found.add(c);fi[c]=wi%6})});
+    $("#wsgrid").innerHTML=Q.grid.map((ch,i)=>`<button class="wsc ${found.has(i)?"f f"+fi[i]:""} ${i===Q.sel?"sel":""} ${i===hint?"hint":""}" data-i="${i}">${ch}</button>`).join("");
+    const left=Q.words.filter(w=>!w.f).length;
+    $("#wslist").innerHTML=Q.words.map(w=>`<span class="${w.f?"got":""}">${w.f?"✓ ":""}${w.w}</span>`).join("")+`<p class="small muted" style="width:100%;margin:6px 0 0">${left?left+" to find":"All found!"} · Puzzles done: ${st.won}</p>`}
+  $("#wsgrid").onclick=e=>{const b=e.target.closest("[data-i]");if(!b)return;const i=+b.dataset.i;hint=-1;
+    if(Q.sel<0){Q.sel=i;blip();return draw()}
+    if(Q.sel===i){Q.sel=-1;return draw()}
+    const a=Q.sel,w=Q.words.find(x=>!x.f&&((x.a===a&&x.b===i)||(x.a===i&&x.b===a)));
+    if(w){w.f=true;Q.sel=-1;blip();save();draw();toast("Found "+w.w+"!",1200);
+      if(Q.words.every(x=>x.f)){st.won++;st.theme=(st.theme+1)%WS_THEMES.length;st.cur=null;save();
+        gameWin("Puzzle complete!","You found all the words. Puzzles done: "+st.won+".","Next puzzle");
+        const go=()=>{if(showing){setTimeout(go,300);return}if(G&&G.id==="wsearch")wsGame(g)};setTimeout(go,400)}
+      return}
+    if(wsCells(n,a,i)){Q.sel=-1;draw();toast("Not quite. Tap the first letter of a word, then its last letter.",1800);return}
+    Q.sel=i;draw()};
+  $("#wshint").onclick=()=>{const w=Q.words.find(x=>!x.f);if(!w)return;hint=w.a;Q.sel=-1;draw();toast("Look for "+w.w+". It starts at the flashing letter.",2200)};
+  $("#wsnew").onclick=()=>{st.theme=(st.theme+1)%WS_THEMES.length;st.cur=wsMake(st.size,st.theme);save();wsGame(g)};
+  document.querySelectorAll("[data-wz]").forEach(b=>b.onclick=()=>{st.size=+b.dataset.wz;st.cur=wsMake(st.size,st.theme);save();wsGame(g)});
   draw();
 }
 
